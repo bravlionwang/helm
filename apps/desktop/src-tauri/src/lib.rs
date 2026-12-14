@@ -11,8 +11,8 @@ pub struct PtySpawnResult {
     pub session_id: String,
 }
 
-fn parse_session_id(id: &str) -> Result<Uuid, String> {
-    Uuid::from_str(id).map_err(|error| format!("invalid PTY session id: {error}"))
+fn parse_session_id(id: String) -> Result<Uuid, String> {
+    Uuid::from_str(&id).map_err(|error| format!("invalid PTY session id: {error}"))
 }
 
 #[tauri::command]
@@ -29,26 +29,23 @@ pub fn pty_spawn(
     config.rows = rows.unwrap_or(24).max(1);
     config.cols = cols.unwrap_or(80).max(1);
 
+    // PtyManager::spawn takes ownership of SpawnConfig. Keep all State access
+    // synchronous; only the receiver and channel are moved into the async task.
     let session = manager.spawn(config).map_err(|error| error.to_string())?;
     let id = session.id();
-    let mut events = session.subscribe();
-    let manager = manager.inner();
+    let mut rx = session.subscribe();
 
     tauri::async_runtime::spawn(async move {
         loop {
-            match events.recv().await {
+            match rx.recv().await {
                 Ok(event) => {
                     let is_exit = matches!(event, PtyEvent::Exit(_));
                     if on_event.send(event).is_err() || is_exit {
-                        let _ = manager.remove(id);
                         break;
                     }
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                    let _ = manager.remove(id);
-                    break;
-                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
         }
     });
@@ -57,18 +54,31 @@ pub fn pty_spawn(
 }
 
 #[tauri::command]
-pub fn pty_write(manager: State<'_, PtyManager>, session_id: String, data: Vec<u8>) -> Result<(), String> {
-    manager.write(parse_session_id(&session_id)?, &data).map_err(|error| error.to_string())
+pub fn pty_write(
+    manager: State<'_, PtyManager>,
+    session_id: String,
+    data: Vec<u8>,
+) -> Result<(), String> {
+    manager
+        .write(parse_session_id(session_id)?, &data)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub fn pty_resize(manager: State<'_, PtyManager>, session_id: String, rows: u16, cols: u16) -> Result<(), String> {
-    manager.resize(parse_session_id(&session_id)?, rows.max(1), cols.max(1)).map_err(|error| error.to_string())
+pub fn pty_resize(
+    manager: State<'_, PtyManager>,
+    session_id: String,
+    rows: u16,
+    cols: u16,
+) -> Result<(), String> {
+    manager
+        .resize(parse_session_id(session_id)?, rows.max(1), cols.max(1))
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 pub fn pty_kill(manager: State<'_, PtyManager>, session_id: String) -> Result<(), String> {
-    let id = parse_session_id(&session_id)?;
+    let id = parse_session_id(session_id)?;
     manager.kill(id).map_err(|error| error.to_string())?;
     let _ = manager.remove(id);
     Ok(())
