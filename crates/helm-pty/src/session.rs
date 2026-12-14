@@ -32,7 +32,7 @@ impl PtySession {
             cols: config.cols,
             pixel_width: 0,
             pixel_height: 0,
-        })?;
+        }).map_err(|error| PtyError::Pty(format!("open failed: {error}")))?;
 
         let (program, args) = config.command();
         let mut command = CommandBuilder::new(program);
@@ -44,13 +44,16 @@ impl PtySession {
             command.env(key, value);
         }
 
-        let child = pair.slave.spawn_command(command)?;
+        let child = pair.slave.spawn_command(command)
+            .map_err(|error| PtyError::Pty(format!("spawn failed: {error}")))?;
         // Closing the parent's slave handle is required for the master reader to
         // observe EOF after the child exits on Windows ConPTY.
         drop(pair.slave);
 
-        let reader = pair.master.try_clone_reader()?;
-        let writer = pair.master.take_writer()?;
+        let reader = pair.master.try_clone_reader()
+            .map_err(|error| PtyError::Pty(format!("open reader failed: {error}")))?;
+        let writer = pair.master.take_writer()
+            .map_err(|error| PtyError::Pty(format!("open writer failed: {error}")))?;
         let (events, _) = broadcast::channel(config.event_capacity.max(1));
         let session = Arc::new(Self {
             id: Uuid::new_v4(),
@@ -101,7 +104,8 @@ impl PtySession {
 
     pub fn resize(&self, rows: u16, cols: u16) -> Result<(), PtyError> {
         let master = self.master.lock().map_err(|_| PtyError::Poisoned("master"))?;
-        master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
+        master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+            .map_err(|error| PtyError::Pty(format!("resize failed: {error}")))?;
         Ok(())
     }
 
