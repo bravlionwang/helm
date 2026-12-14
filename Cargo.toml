@@ -1,6 +1,14 @@
 [workspace]
 resolver = "2"
-members = ["crates/helm-pty"]
+members = [
+    "crates/helm-protocol",
+    "crates/helm-pty",
+    "crates/helm-git",
+    "crates/helm-router",
+    "crates/helm-store",
+    "crates/helm-mcp",
+    "crates/helm-orchestrator",
+]
 
 [workspace.package]
 edition = "2021"
